@@ -189,48 +189,17 @@ if [[ -f "$BACKUP_DIR/config.json.latest.bak" ]]; then
   restored=1
 fi
 CA_BUNDLE="${NODE_EXTRA_CA_CERTS:-$HOME/.claude/certs/node-extra-ca-certs.pem}"
-# Kept while the redirect is: Claude Code reaches the gateway in its place
-# and needs the CA to trust it.
-if (( REDIRECT_LEFT )); then
-  echo "kept claude-burst's CA in $CA_BUNDLE: the redirect is still in place"
-elif [[ -f "$CA_BUNDLE" ]] && grep -q '^# BEGIN claude-burst CA' "$CA_BUNDLE"; then
-  cp "$CA_BUNDLE" "$BACKUP_DIR/$(basename "$CA_BUNDLE").before-rollback-$TS.bak"
-  # Same rule as tlsca.StripBlock: remove only a complete marked block.
-  python3 - "$CA_BUNDLE" <<'PY'
-import sys
-from pathlib import Path
-p = Path(sys.argv[1])
-s = p.read_text()
-b = s.find("# BEGIN claude-burst CA")
-e = s.find("# END claude-burst CA", b)
-if b >= 0 and e >= 0:
-    e += len("# END claude-burst CA")
-    if s[e:e+1] == "\n":
-        e += 1
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(s[:b] + s[e:])
-    tmp.chmod(0o600)
-    # Record the spell the CA was in, as tlsca.RemoveFromBundle does, so
-    # the next enable knows sessions started during it still trust the CA.
-    import hashlib, os, time
-    body = s[b + len("# BEGIN claude-burst CA"):s.find("# END claude-burst CA", b)]
-    body = body.split("\n", 1)[1] if "\n" in body else ""
-    since = p.with_name(p.name + ".claude-burst-since")
-    try:
-        start = since.read_text().strip()
-    except OSError:
-        start = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(os.stat(p).st_mtime))
-        start = start[:-2] + ":" + start[-2:]
-    now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    now = now[:-2] + ":" + now[-2:]
-    off = p.with_name(p.name + ".claude-burst-off")
-    off.write_text(f"{start} {now} {hashlib.sha256(body.strip().encode()).hexdigest()}\n")
-    off.chmod(0o600)
-    since.unlink(missing_ok=True)
-    tmp.replace(p)
-    print(f"removed claude-burst's CA from {p}, everything else in it kept")
-PY
-  restored=1
+# Burst's CA stays in Claude Code's CA bundle while Burst is off. With the
+# redirect gone nothing is sent to the gateway, so the CA is never used, and
+# every Claude Code session started while Burst is off still trusts it when
+# Burst comes back on: Node reads the bundle once, at startup. Until 1 Dec
+# 2026 it was taken out here, the Mac restarted while Burst was off, every
+# session came back without it, and burst-on broke all of them
+# (UNABLE_TO_VERIFY_LEAF_SIGNATURE) until each was restarted. The System
+# keychain trust, which other apps use, still comes out above; uninstall
+# (claude-burst disable) takes this one out too.
+if [[ -f "$CA_BUNDLE" ]] && grep -q '^# BEGIN claude-burst CA' "$CA_BUNDLE"; then
+  echo "kept claude-burst's CA in $CA_BUNDLE (unused while Burst is off; uninstall removes it)"
 fi
 
 if [[ "$restored" -eq 0 ]]; then
