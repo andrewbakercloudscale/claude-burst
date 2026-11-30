@@ -116,6 +116,21 @@ func TestConsoleRestartStopsAGatewayThatDoesNotAnswerAtOnce(t *testing.T) {
 	}
 }
 
+// Force restart stops even a gateway that answers at once, without the
+// 50s drain, and starts it again.
+func TestConsoleForceRestartStopsAnAnsweringGatewayAtOnce(t *testing.T) {
+	c, ran, _ := newTestConsole(t)
+	c.Answers = func(context.Context) bool { return true }
+	rec := consoleDo(t, c.Handler(), http.MethodPost, "/api/console/force-restart")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "stopped at once") {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	all := strings.Join(*ran, "\n")
+	if !strings.Contains(all, "launchctl kill SIGKILL gui/") || !strings.Contains(all, "launchctl kickstart gui/") || strings.Contains(all, "SIGTERM") {
+		t.Fatalf("ran %q", *ran)
+	}
+}
+
 // Repair runs in a Terminal, from the checkout's scripts.
 func TestConsoleRepairOpensTerminal(t *testing.T) {
 	c, _, opened := newTestConsole(t)

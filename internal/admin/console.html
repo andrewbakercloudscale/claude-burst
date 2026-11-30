@@ -52,12 +52,13 @@ pre.tail{margin:0;padding:10px;max-height:320px;overflow:auto;background:var(--c
     <div class="actions">
       <button class="act primary" data-act="on" id="turnOn" hidden>Turn Burst back on</button>
       <button class="act primary" data-act="restart" id="restart">Restart gateway</button>
+      <button class="act" data-act="force-restart">Force restart gateway</button>
       <button class="act" data-act="restore-config" id="restoreConfig" hidden>Restore last good config</button>
       <button class="act" data-act="repair">Repair</button>
       <button class="act" data-act="diagnose">Diagnostic report</button>
       <button class="act" data-act="off">Turn Burst off</button>
     </div>
-    <p class="explain">Restore last good config appears when config.json cannot be read, which stops the gateway starting: it puts back the newest backup that loads and keeps the broken file. Turn Burst back on appears when Burst was turned off or the redirect is missing: it starts the gateway and puts back the redirect and the certificate trust, asking for your password once in a Terminal window. Restart starts or restarts the gateway only. Repair reinstalls what is broken (it asks for your password in a Terminal window). Diagnostic report writes one file with everything support needs, secrets redacted. Turn Burst off sends Claude Code straight to Anthropic, and takes out the redirect and the certificate trust; for a few minutes after the Mac starts, red checks are usually Burst still starting, so wait first.</p>
+    <p class="explain">Restore last good config appears when config.json cannot be read, which stops the gateway starting: it puts back the newest backup that loads and keeps the broken file. Turn Burst back on appears when Burst was turned off or the redirect is missing: it starts the gateway and puts back the redirect and the certificate trust, asking for your password once in a Terminal window. Restart starts or restarts the gateway only, letting replies in flight finish first (at most 50 seconds). Force restart gateway stops it at once and starts it again: for a gateway that answers here but whose replies are stuck; Claude Code retries what was cut off. Repair reinstalls what is broken (it asks for your password in a Terminal window). Diagnostic report writes one file with everything support needs, secrets redacted. Turn Burst off sends Claude Code straight to Anthropic, and takes out the redirect and the certificate trust; for a few minutes after the Mac starts, red checks are usually Burst still starting, so wait first.</p>
     <div id="msg"></div>
   </section>
 

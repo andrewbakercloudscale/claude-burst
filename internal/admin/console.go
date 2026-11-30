@@ -69,6 +69,7 @@ func (c *Console) Handler() http.Handler {
 	mux.HandleFunc("/api/audit/context", readOnly(handleAuditContext))
 	mux.HandleFunc("/api/console", readOnly(c.handleStatus))
 	mux.HandleFunc("/api/console/restart", mutating(audited("console", c.handleRestart)))
+	mux.HandleFunc("/api/console/force-restart", mutating(audited("console", c.handleForceRestart)))
 	mux.HandleFunc("/api/console/restore-config", mutating(audited("console", c.handleRestoreConfig)))
 	mux.HandleFunc("/api/console/repair", mutating(audited("console", c.handleTerminal("repair"))))
 	mux.HandleFunc("/api/console/diagnose", mutating(audited("console", c.handleTerminal("diagnose"))))
@@ -341,7 +342,15 @@ func tailLines(path string, n int) ([]string, error) {
 
 // handleRestart starts the gateway, or restarts it when it is running, and
 // clears the turned-off marker: pressing Restart is choosing Burst again.
-func (c *Console) handleRestart(w http.ResponseWriter, r *http.Request) {
+func (c *Console) handleRestart(w http.ResponseWriter, r *http.Request) { c.restart(w, r, false) }
+
+// handleForceRestart stops the gateway at once, without letting replies in
+// flight finish, and starts it again. For a gateway that still answers the
+// dashboard but whose replies are getting nowhere: a plain Restart waits up
+// to 50s on those first (30 Nov 2026, on a failing phone hotspot).
+func (c *Console) handleForceRestart(w http.ResponseWriter, r *http.Request) { c.restart(w, r, true) }
+
+func (c *Console) restart(w http.ResponseWriter, r *http.Request, force bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	// Restart starts the gateway, and burst-off took more than that out:
@@ -370,13 +379,17 @@ func (c *Console) handleRestart(w http.ResponseWriter, r *http.Request) {
 		// to stop (it finishes its replies, at most 50s, and launchd starts it
 		// again); one that does not is stopped at once, since nothing it holds
 		// is getting anywhere.
-		if !c.dashboardAnswers(ctx) {
+		if force || !c.dashboardAnswers(ctx) {
 			c.Run(ctx, "launchctl", "kill", "SIGKILL", target)
 			if out, err := c.Run(ctx, "launchctl", "kickstart", target); err != nil && !strings.Contains(string(out), "already running") {
 				http.Error(w, "launchctl kickstart failed: "+strings.TrimSpace(string(out)+" "+err.Error()), http.StatusInternalServerError)
 				return
 			}
-			reply("The gateway was not answering, so it was stopped at once and started again. Checks turn green when it is serving, usually within 30 seconds.")
+			if force {
+				reply("The gateway was stopped at once, without finishing replies in flight, and started again. Claude Code retries those. Checks turn green when it is serving, usually within 30 seconds.")
+			} else {
+				reply("The gateway was not answering, so it was stopped at once and started again. Checks turn green when it is serving, usually within 30 seconds.")
+			}
 			return
 		}
 		if _, err := c.Run(ctx, "launchctl", "kill", "SIGTERM", target); err != nil {
