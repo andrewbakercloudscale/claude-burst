@@ -287,6 +287,7 @@ func serve(args []string) {
 	// A session whose Remote Control gave up after network drops gets
 	// /remote-control typed into it once that is safe (internal/rcreconnect).
 	go background(logger, "remote control reconnect", time.Minute, func() { watchRemoteControl(srv, logger) })
+	go background(logger, "untrusted session watcher", time.Minute, func() { watchUntrusted(context.Background(), cfg, logger) })
 	limitMemory()
 	go background(logger, "memory watcher", time.Minute, func() { watchMemory(context.Background(), logger) })
 	// ReadHeaderTimeout bounds only the request headers, never a long
