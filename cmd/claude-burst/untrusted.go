@@ -64,7 +64,7 @@ func untrustedAlert(names []string) (title, detail string) {
 		title = "1 Claude Code session does not trust Burst"
 	}
 	detail = "Started before Burst's certificate was in Claude Code's CA bundle, so every request fails with UNABLE_TO_VERIFY_LEAF_SIGNATURE: " +
-		strings.Join(names, ", ") + ". Restart them: quit and reopen Ghostty Dock, or quit each one and run claude --continue."
+		strings.Join(names, ", ") + ". Restart each one: type /exit in it, then run claude --continue in the same folder. Quitting Ghostty Dock is not enough: it keeps its sessions running."
 	return title, detail
 }
 
