@@ -85,12 +85,58 @@ const (
 var opencodeContinueLauncher = bytes.Replace(opencodeLauncher,
 	[]byte(`"${AWAKE[@]}" "$OPENCODE"`), []byte(`"${AWAKE[@]}" "$OPENCODE" --continue`), 1)
 
-// newSessionWhereNone makes a Claude launcher start a new session in a
-// folder with no conversation, where claude --continue says "No conversation
-// found to continue" and claude --resume "No conversations found to resume",
-// and each exits, taking the window with it. note, when set, is printed
-// first, so a picker that never shows is explained.
-func newSessionWhereNone(script []byte, args, note string) []byte {
+// newSessionWhereNone makes a Claude launcher offer a new session where
+// there is nothing to continue or resume, instead of "No conversation found
+// to continue" and a dead tab. It asks before the run, where the folder
+// holds no conversation, and after it, where Claude Code gave up within a
+// few seconds anyway: a folder whose transcripts hold no conversation, or
+// one Claude Code files under another name. Return, y, or no terminal to
+// ask on, starts it; n leaves the tab at a shell prompt's worth of nothing.
+func newSessionWhereNone(script []byte, args string) []byte {
+	what := "continue"
+	if args == "--resume" {
+		what = "resume"
+	}
+	script = bytes.Replace(script, []byte("ARGS=("+args+")\n"), []byte(`ARGS=(`+args+`)
+# Asked where there is nothing to `+what+`: Return or y starts a new session.
+offer_new() {
+  printf '\\n%s\\nStart a new Claude Code session here instead? [Y/n] ' "$1"
+  local ans=""
+  read -r -n 1 ans || ans=""
+  printf '\\n'
+  case "$ans" in n|N) exit 0 ;; esac
+  NEW=()
+  for a in "${ARGS[@]}"; do [ "$a" = "`+args+`" ] || NEW+=("$a"); done
+  ARGS=("${NEW[@]}")
+}
+# Claude Code keeps a folder's conversations under its path, each character
+# that is not a letter or a digit made a dash; a name too long for that is
+# shortened its own way, and is left to `+args+`.
+PROJECT="$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+NONE=""
+if [ "${#PROJECT}" -le 200 ] && ! ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$PROJECT"/*.jsonl >/dev/null 2>&1; then
+  NONE=1
+fi
+`), 1)
+	run := []byte(`"${AWAKE[@]}" "$TOOL" "${ARGS[@]}"` + "\n")
+	return bytes.Replace(script, run, []byte(`[ -n "$NONE" ] && offer_new "No Claude Code session to `+what+` in this folder yet."
+START=$SECONDS
+"${AWAKE[@]}" "$TOOL" "${ARGS[@]}"
+RC=$?
+# Claude Code found nothing after all, and said so: offer it again.
+if [ $RC -ne 0 ] && [ $((SECONDS - START)) -lt 5 ] && [[ " ${ARGS[*]} " == *" `+args+` "* ]]; then
+  offer_new "Claude Code found no session to `+what+` here."
+  "${AWAKE[@]}" "$TOOL" "${ARGS[@]}"
+  RC=$?
+fi
+exit $RC
+`), 1)
+}
+
+// silentNewSession is what 0.20.26 on wrote for Continue last (and, before
+// it shipped, for Pick a session): a folder with no conversation started a
+// new session without asking. Kept so those launchers are brought up to date.
+func silentNewSession(script []byte, args, note string) []byte {
 	say := ""
 	if note != "" {
 		say = "  printf '%s\\n\\n' " + shellQuote(note) + "\n"
@@ -107,27 +153,29 @@ fi
 `), 1)
 }
 
-// claudeContinueLauncher continues the folder's last conversation, or starts
-// a new session (0.20.25 and before exited).
-var claudeContinueLauncher = newSessionWhereNone(plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), "--continue", "")
+// claudeContinueLauncher continues the folder's last conversation, or offers
+// a new session (0.20.25 and before exited; up to now it started one unasked).
+var claudeContinueLauncher = newSessionWhereNone(plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), "--continue")
 
 // claudeResumeLauncher offers the folder's conversations, or, with none,
-// says so and starts a new session instead of an error and a dead tab.
-var claudeResumeLauncher = newSessionWhereNone(plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), "--resume",
-	"No Claude Code session to resume in this folder yet: starting a new one.")
+// offers a new session instead of an error and a dead tab.
+var claudeResumeLauncher = newSessionWhereNone(plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), "--resume")
 
 // The Claude launcher has no bypass tick: the usage panel patches that file
 // and gives it the dashboard's "Start with bypass permissions" option.
 var finderShortcuts = []finderShortcut{
 	{Key: "claude", Name: "Launch Claude Code in Ghostty", Group: "Launch Claude Code", Option: "New session", Tool: "claude", launcher: "ghostty-claude-launcher", script: claudeLauncher},
-	{Key: "claude-continue", Name: "Continue last Claude Code session in Ghostty", Group: "Launch Claude Code", Option: "Continue last", Tool: "claude", Note: "claude --continue: the folder's most recent conversation, or a new session when it has none",
+	{Key: "claude-continue", Name: "Continue last Claude Code session in Ghostty", Group: "Launch Claude Code", Option: "Continue last", Tool: "claude", Note: "claude --continue: the folder's most recent conversation, or the offer of a new session when it has none",
 		BypassFlag: claudeBypass, launcher: "ghostty-claude-continue-launcher",
 		script: claudeContinueLauncher,
-		was:    [][]byte{plainLauncherV1("claude", "Claude Code", "--continue"), plainLauncherV2("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass)}},
-	{Key: "claude-resume", Name: "Resume a Claude Code session in Ghostty", Group: "Launch Claude Code", Option: "Pick a session", Tool: "claude", Note: "claude --resume: pick from the folder's conversations, or a new session when it has none",
+		was: [][]byte{plainLauncherV1("claude", "Claude Code", "--continue"), plainLauncherV2("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass),
+			silentNewSession(plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), "--continue", "")}},
+	{Key: "claude-resume", Name: "Resume a Claude Code session in Ghostty", Group: "Launch Claude Code", Option: "Pick a session", Tool: "claude", Note: "claude --resume: pick from the folder's conversations, or the offer of a new session when it has none",
 		BypassFlag: claudeBypass, launcher: "ghostty-claude-resume-launcher",
 		script: claudeResumeLauncher,
-		was:    [][]byte{plainLauncherV2("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass)}},
+		was: [][]byte{plainLauncherV2("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass),
+			silentNewSession(plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), "--resume",
+				"No Claude Code session to resume in this folder yet: starting a new one.")}},
 	{Key: "omc", Name: "Launch Claude Code with OMC in Ghostty", Group: "Launch OMC", Option: "New session", Tool: "omc", Note: "oh-my-claudecode: Claude Code inside tmux",
 		BypassFlag: "--madmax", launcher: "ghostty-omc-launcher",
 		script: plainLauncher("omc", "omc", "OMC (oh-my-claudecode)", "", "--madmax"),

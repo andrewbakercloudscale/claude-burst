@@ -448,9 +448,10 @@ func TestFinderContinueStartsANewSessionWhereThereIsNoConversation(t *testing.T)
 	}
 }
 
-// "Pick a session" in a folder with no conversation says so and starts a
-// new session: claude --resume there says there is none and exits, and the
-// window with it. A folder with one gets the picker.
+// "Pick a session" in a folder with no conversation offers a new session,
+// which Return (or no terminal to ask on) starts: claude --resume there says
+// there is none and exits, and the window with it. A folder with one gets
+// the picker.
 func TestFinderResumeStartsANewSessionWhereThereIsNoConversation(t *testing.T) {
 	r := newFinderRig(t, true)
 	if _, err := installFinderShortcuts(false, "claude-resume"); err != nil {
@@ -461,13 +462,50 @@ func TestFinderResumeStartsANewSessionWhereThereIsNoConversation(t *testing.T) {
 	if got, want := r.runLauncher(t, "ghostty-claude-resume-launcher", "claude", folder), folder+"|"+tool+"/claude"; got != want {
 		t.Fatalf("no conversation: ran %q, want %q", got, want)
 	}
-	out, _ := exec.Command("/bin/bash", "-c", "grep -c 'No Claude Code session to resume' "+r.launcher("ghostty-claude-resume-launcher")).Output()
+	out, _ := exec.Command("/bin/bash", "-c", "grep -c 'Start a new Claude Code session here instead' "+r.launcher("ghostty-claude-resume-launcher")).Output()
 	if strings.TrimSpace(string(out)) != "1" {
-		t.Fatalf("the launcher does not say why there is no picker")
+		t.Fatalf("the launcher does not ask before starting a new session")
 	}
 	r.conversationIn(t, folder)
 	if got, want := r.runLauncher(t, "ghostty-claude-resume-launcher", "claude", folder), folder+"|"+tool+"/claude --resume"; got != want {
 		t.Fatalf("with a conversation: ran %q, want %q", got, want)
+	}
+}
+
+// Where Claude Code itself finds nothing to continue (transcripts that hold
+// no conversation) and exits at once, the launcher asks, and y starts a new
+// session; n leaves it. A run that went on for a while is not second-guessed.
+func TestFinderContinueOffersANewSessionWhenClaudeFindsNone(t *testing.T) {
+	r := newFinderRig(t, true)
+	if _, err := installFinderShortcuts(false, "claude-continue"); err != nil {
+		t.Fatal(err)
+	}
+	folder, _ := filepath.EvalSymlinks(t.TempDir())
+	r.conversationIn(t, folder)
+	bin := filepath.Join(r.home, "fakebin")
+	os.MkdirAll(bin, 0o755)
+	os.WriteFile(filepath.Join(r.home, ".local", "bin", "claude"), []byte("#!/bin/bash\n"), 0o755)
+	ran := filepath.Join(r.home, "ran")
+	// Claude Code with --continue says there is nothing and fails.
+	os.WriteFile(filepath.Join(bin, "caffeinate"), []byte("#!/bin/bash\nshift\nprintf '%s\\n' \"$*\" >> \""+ran+"\"\ncase \" $* \" in *' --continue '*) exit 1 ;; esac\n"), 0o755)
+	run := func(answer string) string {
+		os.Remove(ran)
+		cmd := exec.Command("/bin/bash", r.launcher("ghostty-claude-continue-launcher"), folder)
+		cmd.Env = []string{"HOME=" + r.home, "PATH=" + bin + ":/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader(answer)
+		out, _ := cmd.CombinedOutput()
+		if !strings.Contains(string(out), "found no session to continue") {
+			t.Fatalf("no offer: %s", out)
+		}
+		b, _ := os.ReadFile(ran)
+		return strings.TrimSpace(string(b))
+	}
+	tool := filepath.Join(r.home, ".local", "bin", "claude")
+	if got, want := run("y"), tool+" --continue\n"+tool; got != want {
+		t.Fatalf("y: ran %q, want %q", got, want)
+	}
+	if got, want := run("n"), tool+" --continue"; got != want {
+		t.Fatalf("n: ran %q, want %q", got, want)
 	}
 }
 
