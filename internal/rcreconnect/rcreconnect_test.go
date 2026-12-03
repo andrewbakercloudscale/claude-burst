@@ -135,6 +135,39 @@ func TestAttemptsBackOff(t *testing.T) {
 	}
 }
 
+func TestGivesUpAfterMaxTries(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < 40; i++ { // ten hours, a look every 15 minutes
+		r.session(1, "idle", "", 5*time.Minute)
+		r.w.Tick()
+		r.now = r.now.Add(15 * time.Minute)
+	}
+	if len(r.typed) != MaxTries {
+		t.Fatalf("typed %d times, want %d", len(r.typed), MaxTries)
+	}
+	if n := strings.Count(strings.Join(r.logs, "\n"), "giving up"); n != 1 {
+		t.Fatalf("gave up %d times in the log, want once: %q", n, r.logs)
+	}
+	// Bridge back, then dropped again: tries start afresh.
+	r.session(1, "idle", "session_x", 5*time.Minute)
+	r.w.Tick()
+	r.session(1, "idle", "", 5*time.Minute)
+	r.w.Tick()
+	if len(r.typed) != MaxTries+1 {
+		t.Fatalf("did not try again after the bridge came back: %d", len(r.typed))
+	}
+}
+
+func TestLeavesADropThatNeedsAFreshSession(t *testing.T) {
+	r := newRig(t)
+	r.screen = "⏺ Remote Control disconnected — Couldn't reconnect to your Remote Control session. Retry, or start a\n  fresh session without --resume. — run /remote-control to reconnect\n❯ \n"
+	r.session(1, "idle", "", 5*time.Minute)
+	r.w.Tick()
+	if len(r.typed) != 0 {
+		t.Fatalf("typed %q", r.typed)
+	}
+}
+
 func TestOneSessionPerTickAndFailureLogged(t *testing.T) {
 	r := newRig(t)
 	r.session(1, "idle", "", 5*time.Minute)

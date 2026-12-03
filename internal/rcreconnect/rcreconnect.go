@@ -21,8 +21,13 @@
 //     this never types under someone's hands;
 //   - Anthropic answered Burst in the last two minutes.
 //
-// Attempts back off (now, then 2, 5, 10, then every 15 minutes) and start
-// again once the session has its bridge back.
+// Attempts back off (now, then 2, 5, 10, then 15 minutes) and stop after
+// MaxTries: a /remote-control that did not bring the bridge back leaves the
+// disconnect line on screen, and without a limit it was typed every 15
+// minutes for days (202 times into aws lambda to eks, 2026-11-22 to
+// 2026-12-02). They start again once the session has its bridge back, or
+// is restarted (a new pid). A drop that says to start a fresh session is
+// left alone: /remote-control cannot fix it.
 package rcreconnect
 
 import (
@@ -46,6 +51,9 @@ const DisconnectLine = "Remote Control disconnected"
 
 // Backoff is the wait before each attempt after the first; the last repeats.
 var Backoff = []time.Duration{2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute}
+
+// MaxTries is how many times a session is typed into before giving up on it.
+const MaxTries = 6
 
 const (
 	settleIdle  = time.Minute     // the session idle at least this long
@@ -79,6 +87,7 @@ type state struct {
 	tries int
 	last  time.Time
 	sent  bool // typed, waiting to see the bridge come back
+	done  bool // gave up after MaxTries; said so once
 }
 
 // Watcher keeps the per-session attempt state between ticks.
@@ -108,6 +117,14 @@ func (w *Watcher) Tick() {
 		if st == nil {
 			st = &state{}
 			w.seen[s.Pid] = st
+		}
+		if st.done {
+			continue
+		}
+		if st.tries >= MaxTries {
+			st.done = true
+			w.d.Logf("remote control: %s is still disconnected after %d tries; giving up until it reconnects or is restarted", label(s), st.tries)
+			continue
 		}
 		if st.tries > 0 {
 			i := st.tries - 1
@@ -162,6 +179,9 @@ func (w *Watcher) blocked(s Session, now time.Time) string {
 	if !GaveUp(screen) {
 		return "no disconnect on screen"
 	}
+	if NeedsRestart(screen) {
+		return "needs a fresh session"
+	}
 	if !PromptEmpty(screen) {
 		return "prompt not empty"
 	}
@@ -176,6 +196,18 @@ func GaveUp(screen string) bool {
 		return false
 	}
 	return !strings.Contains(screen[d:], "/remote-control is active")
+}
+
+// NeedsRestart reports whether the latest disconnect says /remote-control
+// cannot bring it back ("Couldn't reconnect to your Remote Control
+// session. Retry, or start a fresh session without --resume.").
+func NeedsRestart(screen string) bool {
+	d := strings.LastIndex(screen, DisconnectLine)
+	if d < 0 {
+		return false
+	}
+	tail := strings.Join(strings.Fields(screen[d:]), " ")
+	return strings.Contains(tail, "start a fresh session")
 }
 
 var promptLine = regexp.MustCompile(`^\s*❯(.*)$`)
