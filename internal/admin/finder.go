@@ -100,10 +100,10 @@ func newSessionWhereNone(script []byte, args string) []byte {
 	script = bytes.Replace(script, []byte("ARGS=("+args+")\n"), []byte(`ARGS=(`+args+`)
 # Asked where there is nothing to `+what+`: Return or y starts a new session.
 offer_new() {
-  printf '\\n%s\\nStart a new Claude Code session here instead? [Y/n] ' "$1"
+  printf '\n%s\nStart a new Claude Code session here instead? [Y/n] ' "$1"
   local ans=""
   read -r -n 1 ans || ans=""
-  printf '\\n'
+  printf '\n'
   case "$ans" in n|N) exit 0 ;; esac
   NEW=()
   for a in "${ARGS[@]}"; do [ "$a" = "`+args+`" ] || NEW+=("$a"); done
