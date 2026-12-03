@@ -448,6 +448,29 @@ func TestFinderContinueStartsANewSessionWhereThereIsNoConversation(t *testing.T)
 	}
 }
 
+// "Pick a session" in a folder with no conversation says so and starts a
+// new session: claude --resume there says there is none and exits, and the
+// window with it. A folder with one gets the picker.
+func TestFinderResumeStartsANewSessionWhereThereIsNoConversation(t *testing.T) {
+	r := newFinderRig(t, true)
+	if _, err := installFinderShortcuts(false, "claude-resume"); err != nil {
+		t.Fatal(err)
+	}
+	folder, _ := filepath.EvalSymlinks(t.TempDir())
+	tool := filepath.Join(r.home, ".local", "bin")
+	if got, want := r.runLauncher(t, "ghostty-claude-resume-launcher", "claude", folder), folder+"|"+tool+"/claude"; got != want {
+		t.Fatalf("no conversation: ran %q, want %q", got, want)
+	}
+	out, _ := exec.Command("/bin/bash", "-c", "grep -c 'No Claude Code session to resume' "+r.launcher("ghostty-claude-resume-launcher")).Output()
+	if strings.TrimSpace(string(out)) != "1" {
+		t.Fatalf("the launcher does not say why there is no picker")
+	}
+	r.conversationIn(t, folder)
+	if got, want := r.runLauncher(t, "ghostty-claude-resume-launcher", "claude", folder), folder+"|"+tool+"/claude --resume"; got != want {
+		t.Fatalf("with a conversation: ran %q, want %q", got, want)
+	}
+}
+
 // A launcher 0.20.25 wrote, which always continued, is brought up to date.
 func TestFinderContinueLauncherOfAnEarlierVersionIsReplaced(t *testing.T) {
 	r := newFinderRig(t, true)

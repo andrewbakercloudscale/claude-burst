@@ -85,20 +85,36 @@ const (
 var opencodeContinueLauncher = bytes.Replace(opencodeLauncher,
 	[]byte(`"${AWAKE[@]}" "$OPENCODE"`), []byte(`"${AWAKE[@]}" "$OPENCODE" --continue`), 1)
 
-// claudeContinueLauncher starts a new session in a folder with no
-// conversation, where claude --continue alone says "No conversation found to
-// continue" and exits, taking the window with it (0.20.25 and before).
-var claudeContinueLauncher = bytes.Replace(plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass),
-	[]byte("ARGS=(--continue)\n"), []byte(`ARGS=(--continue)
+// newSessionWhereNone makes a Claude launcher start a new session in a
+// folder with no conversation, where claude --continue says "No conversation
+// found to continue" and claude --resume "No conversations found to resume",
+// and each exits, taking the window with it. note, when set, is printed
+// first, so a picker that never shows is explained.
+func newSessionWhereNone(script []byte, args, note string) []byte {
+	say := ""
+	if note != "" {
+		say = "  printf '%s\\n\\n' " + shellQuote(note) + "\n"
+	}
+	return bytes.Replace(script, []byte("ARGS=("+args+")\n"), []byte(`ARGS=(`+args+`)
 # A folder with no conversation gets a new session. Claude Code keeps a
 # folder's conversations under its path, each character that is not a letter
 # or a digit made a dash; a name too long for that is shortened its own way,
-# and is left to --continue.
+# and is left to `+args+`.
 PROJECT="$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
 if [ "${#PROJECT}" -le 200 ] && ! ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$PROJECT"/*.jsonl >/dev/null 2>&1; then
-  ARGS=()
+`+say+`  ARGS=()
 fi
 `), 1)
+}
+
+// claudeContinueLauncher continues the folder's last conversation, or starts
+// a new session (0.20.25 and before exited).
+var claudeContinueLauncher = newSessionWhereNone(plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), "--continue", "")
+
+// claudeResumeLauncher offers the folder's conversations, or, with none,
+// says so and starts a new session instead of an error and a dead tab.
+var claudeResumeLauncher = newSessionWhereNone(plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), "--resume",
+	"No Claude Code session to resume in this folder yet: starting a new one.")
 
 // The Claude launcher has no bypass tick: the usage panel patches that file
 // and gives it the dashboard's "Start with bypass permissions" option.
@@ -108,10 +124,10 @@ var finderShortcuts = []finderShortcut{
 		BypassFlag: claudeBypass, launcher: "ghostty-claude-continue-launcher",
 		script: claudeContinueLauncher,
 		was:    [][]byte{plainLauncherV1("claude", "Claude Code", "--continue"), plainLauncherV2("claude-continue", "claude", "Claude Code", "--continue", claudeBypass), plainLauncher("claude-continue", "claude", "Claude Code", "--continue", claudeBypass)}},
-	{Key: "claude-resume", Name: "Resume a Claude Code session in Ghostty", Group: "Launch Claude Code", Option: "Pick a session", Tool: "claude", Note: "claude --resume: pick from the folder's conversations",
+	{Key: "claude-resume", Name: "Resume a Claude Code session in Ghostty", Group: "Launch Claude Code", Option: "Pick a session", Tool: "claude", Note: "claude --resume: pick from the folder's conversations, or a new session when it has none",
 		BypassFlag: claudeBypass, launcher: "ghostty-claude-resume-launcher",
-		script: plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass),
-		was:    [][]byte{plainLauncherV2("claude-resume", "claude", "Claude Code", "--resume", claudeBypass)}},
+		script: claudeResumeLauncher,
+		was:    [][]byte{plainLauncherV2("claude-resume", "claude", "Claude Code", "--resume", claudeBypass), plainLauncher("claude-resume", "claude", "Claude Code", "--resume", claudeBypass)}},
 	{Key: "omc", Name: "Launch Claude Code with OMC in Ghostty", Group: "Launch OMC", Option: "New session", Tool: "omc", Note: "oh-my-claudecode: Claude Code inside tmux",
 		BypassFlag: "--madmax", launcher: "ghostty-omc-launcher",
 		script: plainLauncher("omc", "omc", "OMC (oh-my-claudecode)", "", "--madmax"),
