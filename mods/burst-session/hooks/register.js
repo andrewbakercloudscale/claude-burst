@@ -431,7 +431,10 @@ export function register(on) {
     home = (await $.env.get('HOME')) || ''
     DASHBOARD = dashboardURL(await readJSON($, home + '/.config/claude-burst/config.json'))
     await enter($, await $.session.id())
-    band = !(await hasSidebar($))
+    // Ghostty Dock's Usage pane shows the context, its parts and the
+    // compaction state beside the session, so in a Dock tab the band stands
+    // aside too (/burst band puts it back).
+    band = !(await hasSidebar($)) && !(await inDock($))
     try {
       const v = await $.store.get(BAND_KEY)
       if (typeof v === 'boolean') band = v
@@ -497,7 +500,7 @@ export function register(on) {
       band = !band
       try { await $.store.set(BAND_KEY, band) } catch (err) { $.ui.log('could not save the band choice: ' + err) }
       $.ui.invalidate('ui.render')
-      toast($, band ? 'Burst band above the prompt' : 'Burst band off: the sidebar has it')
+      toast($, band ? 'Burst band above the prompt' : 'Burst band off: the sidebar or the Dock\'s Usage pane has it')
       return {}
     }
     await $.ui.open({ id: PANE, title: 'Burst', focus: true, closeOnEscape: true })
@@ -703,6 +706,11 @@ async function prune($, args) {
   } catch (err) {
     return 'Nothing pruned: the Burst dashboard is not answering'
   }
+}
+
+// A Ghostty Dock tab: the Dock gives each tab DOCK_TAB_ID.
+async function inDock($) {
+  try { return Boolean(await $.env.get('DOCK_TAB_ID')) } catch (err) { return false }
 }
 
 // The usage panel's installer leaves this marker while its sidebar mod is
