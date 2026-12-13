@@ -27,6 +27,16 @@ grep -qF "$(awk '{print $2}' "$key.pub")" "$here/release-signers" || {
   exit 1
 }
 
+# The binary reports the version in main.go, and the upgrade check compares
+# it with the tag. v0.20.76 was signed with main.go still saying 0.20.75, so
+# every Mac on it reported the old version. Checked at the commit being
+# tagged, not the working tree, and refused when it cannot be read at all.
+have="$(git -C "$repo" show "$commit:cmd/claude-burst/main.go" 2>/dev/null | sed -n 's/^const version = "\([^"]*\)"$/\1/p' | head -n 1)"
+[ "$have" = "${tag#v}" ] || {
+  echo "sign-release: cmd/claude-burst/main.go at $commit says version ${have:-(none found)}, not ${tag#v}; commit the bump first, so the binary reports the release it is" >&2
+  exit 1
+}
+
 git -C "$repo" -c gpg.format=ssh -c user.signingkey="$key.pub" tag -s -m "Version ${tag#v}" "$tag" "$commit"
 
 # Checked against the branch the tag is on, pushed or not.

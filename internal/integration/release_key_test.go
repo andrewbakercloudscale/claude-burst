@@ -154,3 +154,52 @@ func TestEveryPathThatFetchesCodeVerifiesTheRelease(t *testing.T) {
 		}
 	}
 }
+
+// v0.20.76 was signed with cmd/claude-burst/main.go still saying 0.20.75,
+// so every Mac on it reported the old version and was told the release it
+// was running was available. sign-release.sh now refuses a tag the binary
+// would not report, before it signs anything.
+func TestSignReleaseRefusesATagTheBinaryWouldNotReport(t *testing.T) {
+	key := newReleaseKey(t)
+	repo := t.TempDir()
+	scripts := filepath.Join(repo, "scripts")
+	key.installVerifier(t, scripts)
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "sign-release.sh"))
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(scripts, "sign-release.sh"), b, 0o755))
+	must(t, os.MkdirAll(filepath.Join(repo, "cmd", "claude-burst"), 0o755))
+	must(t, os.WriteFile(filepath.Join(repo, "cmd", "claude-burst", "main.go"),
+		[]byte("package main\n\nconst version = \"0.2.0\"\n"), 0o644))
+	ident := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), ident...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "-A")
+	git("commit", "-q", "-m", "v0.2.0")
+	sign := func(tag string) (string, error) {
+		cmd := exec.Command("/bin/bash", filepath.Join(scripts, "sign-release.sh"), tag)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), append(ident, "CLAUDE_BURST_RELEASE_KEY="+key.path)...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	out, err := sign("v0.2.1")
+	if err == nil || !strings.Contains(out, "cmd/claude-burst/main.go") || !strings.Contains(out, "0.2.0") {
+		t.Fatalf("a tag main.go does not match was signed, or the reason does not name the file and version: %v\n%s", err, out)
+	}
+	if tags := git("tag", "--list"); tags != "" {
+		t.Fatalf("a refused release left tags behind: %q", tags)
+	}
+	if out, err := sign("v0.2.0"); err != nil || !strings.Contains(out, "signed and verified: v0.2.0") {
+		t.Fatalf("a tag main.go matches must be signed: %v\n%s", err, out)
+	}
+}
