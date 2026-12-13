@@ -241,12 +241,18 @@ func alertHandovers(a *alertRounds) {
 
 // alertUpgrade: GitHub has a newer release than the one running. Once per
 // version, also across restarts.
+//
+// Behind, the commits between the running build and the newest release, is
+// what decides, as it does for the dashboard and the Upgrade button. The
+// version strings only name the release in the alert: v0.20.76 was tagged
+// with main.go still saying 0.20.75, and comparing strings alone told every
+// Mac on it that 0.20.76 was available while Upgrade said it was up to date.
 func alertUpgrade(st upgradeStatus) {
 	if p := st.Panel; p != nil && p.Behind && p.Latest != "" {
 		notice.PublishOnce("panel-update", notice.Info, "Usage panel "+p.Latest+" available",
 			"Installed "+orDash(p.Version)+". Upgrade from the dashboard.")
 	}
-	if st.Error != "" || !versionNewer(st.LatestVersion, st.RunningVersion) {
+	if st.Error != "" || st.Behind == 0 || !versionNewer(st.LatestVersion, st.RunningVersion) {
 		return
 	}
 	notice.PublishOnce("update", notice.Info, "Claude Burst "+st.LatestVersion+" available",
