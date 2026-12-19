@@ -570,7 +570,11 @@ func Learn(st State, in Inputs, b Bounds, step bool) State {
 				r.Measured.PlannedUSD, r.Measured.BilledUSD, r.Measured.Error = m.Track.Planned.USD, m.Track.Actual.USD, e
 				r.Reason += fmt.Sprintf("; the replay predicted $%.2f for the sizes in force and the bill was $%.2f (%.0f%% apart)", m.Track.Planned.USD, m.Track.Actual.USD, e*100)
 				band := math.Min(e, maxReplayError)
-				if cur, ok := sizeOf(m.Sizes, r.Threshold); ok && band > slackShare && r.Threshold != best && r.Threshold >= b.Floor && r.Threshold <= b.Ceiling && cur.USD <= cheapest.USD*(1+band) {
+				// Never held past the latest size: an error in the replay is
+				// no reason to keep a size later than the one it already
+				// allows. On 19 Dec 2026 a 41% error held capitec2s3 at the
+				// 500k ceiling while its replay was cheapest at 225k.
+				if cur, ok := sizeOf(m.Sizes, r.Threshold); ok && band > slackShare && r.Threshold != best && r.Threshold >= b.Floor && r.Threshold <= latest.At && cur.USD <= cheapest.USD*(1+band) {
 					best = r.Threshold
 					r.Reason += fmt.Sprintf(", so %dk stays: its $%.2f is within that of the cheapest", cur.At/1000, cur.USD)
 				}
