@@ -150,6 +150,9 @@ func (s *Server) advanceFallback(w http.ResponseWriter, in *http.Request, body [
 }
 
 func (s *Server) advanceFallbackFor(w http.ResponseWriter, in *http.Request, body []byte, model string, start time.Time, status int, reason string, rest time.Duration) bool {
+	if wk, ok := walkFrom(in); ok {
+		return s.advanceWalk(w, in, body, model, start, status, reason, rest, wk)
+	}
 	index, ok := fallbackRouteIndex(in)
 	if !ok || len(s.fallbacks) < 2 {
 		return false

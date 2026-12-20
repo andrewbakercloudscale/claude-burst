@@ -71,7 +71,7 @@ func (p *OpenAICompatibleProvider) Prepare(ctx context.Context, in *http.Request
 	targetModel := p.targetFor(requestedModel)
 
 	var st pruneStats
-	if pol := p.prune.Load(); pol != nil {
+	if pol := p.prune.Load(); pol != nil && !pruneOff(ctx) {
 		body, st = pruneAnthropicRequest(body, *pol)
 		if st.bytesRemoved > 0 && p.logger != nil {
 			p.logger.Printf("req=%s prune route=%s stubbed=%d truncated=%d bytes_removed=%d",
