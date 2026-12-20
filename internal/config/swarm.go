@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 )
 
 // SwarmConfig is Claude Burst Swarm: ways to spread work across free and
@@ -15,7 +16,46 @@ type SwarmConfig struct {
 	// HiveWorkers are lanes for helper-agent requests, matched by the model
 	// they ask for, each with its own chain of routes.
 	HiveWorkers []HiveLaneConfig `json:"hive_workers,omitempty"`
+	// OverflowMode is how overflow shares its routes: absent keeps today's
+	// in-order walk; "forager_routing" spreads sessions across them.
+	OverflowMode string `json:"overflow_mode,omitempty"`
+	// ForagerRouting tunes Forager Routing, for overflow and for lanes
+	// whose mode is forager_routing.
+	ForagerRouting *ForagerConfig `json:"forager_routing,omitempty"`
 }
+
+// ForagerConfig tunes Forager Routing.
+type ForagerConfig struct {
+	// Routes is the overflow group (lanes use their own routes). Empty
+	// means the secondary plus every fallback route.
+	Routes []string `json:"routes,omitempty"`
+	// Pick is how a route is chosen: "round_robin" or "most_headroom".
+	// Required: Swarm never picks it for you. See ForagerPicks.
+	Pick string `json:"pick"`
+	// StickyMinutes keeps a session on its route while that route is
+	// awake. Default 30; 0 is the default too, so -1 turns it off.
+	StickyMinutes int `json:"sticky_minutes,omitempty"`
+}
+
+// Sticky is how long a session keeps its route.
+func (f ForagerConfig) Sticky() time.Duration {
+	switch {
+	case f.StickyMinutes < 0:
+		return 0
+	case f.StickyMinutes == 0:
+		return 30 * time.Minute
+	}
+	return time.Duration(f.StickyMinutes) * time.Minute
+}
+
+// Forager Routing picks.
+const (
+	PickRoundRobin   = "round_robin"
+	PickMostHeadroom = "most_headroom"
+)
+
+// ForagerPicks are the ways Forager Routing can choose a route.
+var ForagerPicks = []string{PickRoundRobin, PickMostHeadroom}
 
 // HiveLaneConfig is one Hive Workers lane.
 type HiveLaneConfig struct {
@@ -41,6 +81,7 @@ type HiveLaneConfig struct {
 // Swarm mode and when_exhausted values.
 const (
 	ModeInOrder         = "in_order"
+	ModeForager         = "forager_routing"
 	ExhaustedPrimary    = "primary"
 	ExhaustedError      = "error"
 	SecondaryRouteAlias = "secondary"
@@ -50,7 +91,10 @@ const (
 func (l HiveLaneConfig) PruneOn() bool { return l.Prune == nil || *l.Prune }
 
 // LaneModes are the modes a lane can use, in the order the docs list them.
-var LaneModes = []string{ModeInOrder}
+var LaneModes = []string{ModeInOrder, ModeForager}
+
+// OverflowModes are the modes overflow_mode can name.
+var OverflowModes = []string{ModeInOrder, ModeForager}
 
 // Exhausted is when_exhausted with the default filled in.
 func (l HiveLaneConfig) Exhausted() string {
@@ -143,7 +187,6 @@ func carriesLogin(rc RouteConfig) bool {
 // ValidateSwarm refuses a swarm block that cannot work or would put the
 // subscription where Swarm must never put it.
 func (c Config) ValidateSwarm() error {
-	routes := c.ActiveRoutes()
 	for i, lane := range c.Swarm.HiveWorkers {
 		label := lane.Name
 		if label == "" {
@@ -160,17 +203,8 @@ func (c Config) ValidateSwarm() error {
 		if len(lane.Routes) == 0 {
 			return fmt.Errorf("swarm.hive_workers %s: routes is empty", label)
 		}
-		for _, name := range lane.Routes {
-			if name == "primary" {
-				return fmt.Errorf("swarm.hive_workers %s: the primary (the subscription) cannot be a lane route", label)
-			}
-			idx := c.RouteIndex(name)
-			if idx < 0 {
-				return fmt.Errorf("swarm.hive_workers %s: no active route named %q (names: secondary, %s)", label, name, strings.Join(c.RouteIDs(), ", "))
-			}
-			if carriesLogin(routes[idx]) {
-				return fmt.Errorf("swarm.hive_workers %s: route %q sends your Anthropic login, and Swarm never uses it", label, name)
-			}
+		if err := c.checkSwarmRoutes("swarm.hive_workers "+label, lane.Routes); err != nil {
+			return err
 		}
 		if lane.Mode == "" {
 			return fmt.Errorf("swarm.hive_workers %s: choose a mode (available: %s)", label, strings.Join(LaneModes, ", "))
@@ -184,17 +218,68 @@ func (c Config) ValidateSwarm() error {
 			return fmt.Errorf("swarm.hive_workers %s: when_exhausted must be %q or %q", label, ExhaustedPrimary, ExhaustedError)
 		}
 	}
+	if m := c.Swarm.OverflowMode; m != "" && !contains(OverflowModes, m) {
+		return fmt.Errorf("swarm.overflow_mode: unknown mode %q (available: %s)", m, strings.Join(OverflowModes, ", "))
+	}
+	if c.usesMode(ModeForager) {
+		f := c.Swarm.ForagerRouting
+		if f == nil || f.Pick == "" {
+			return fmt.Errorf("swarm.forager_routing: choose a pick (available: %s)", strings.Join(ForagerPicks, ", "))
+		}
+	}
+	if f := c.Swarm.ForagerRouting; f != nil {
+		if f.Pick != "" && !contains(ForagerPicks, f.Pick) {
+			return fmt.Errorf("swarm.forager_routing: unknown pick %q (available: %s)", f.Pick, strings.Join(ForagerPicks, ", "))
+		}
+		if err := c.checkSwarmRoutes("swarm.forager_routing", f.Routes); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-func validLaneMode(m string) bool {
-	for _, x := range LaneModes {
-		if x == m {
+// usesMode reports whether overflow or any lane uses mode.
+func (c Config) usesMode(mode string) bool {
+	if c.Swarm.OverflowMode == mode {
+		return true
+	}
+	for _, l := range c.Swarm.HiveWorkers {
+		if l.Mode == mode {
 			return true
 		}
 	}
 	return false
 }
+
+// checkSwarmRoutes refuses route names that are unknown, the primary, or a
+// route that sends the user's Anthropic login.
+func (c Config) checkSwarmRoutes(where string, names []string) error {
+	routes := c.ActiveRoutes()
+	for _, name := range names {
+		if name == "primary" {
+			return fmt.Errorf("%s: the primary (the subscription) can never be a Swarm route", where)
+		}
+		idx := c.RouteIndex(name)
+		if idx < 0 {
+			return fmt.Errorf("%s: no active route named %q (names: secondary, %s)", where, name, strings.Join(c.RouteIDs(), ", "))
+		}
+		if carriesLogin(routes[idx]) {
+			return fmt.Errorf("%s: route %q sends your Anthropic login, and Swarm never uses it", where, name)
+		}
+	}
+	return nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func validLaneMode(m string) bool { return contains(LaneModes, m) }
 
 // mainSessionProbes are model names the main session uses. A lane pattern
 // matching any of them would send the main session to free providers.

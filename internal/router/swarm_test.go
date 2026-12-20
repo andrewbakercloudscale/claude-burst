@@ -74,9 +74,17 @@ func swarmServer(t *testing.T, cfg config.Config) *Server {
 
 func swarmSend(t *testing.T, s *Server, model string) *httptest.ResponseRecorder {
 	t.Helper()
+	return swarmSendAs(t, s, model, "")
+}
+
+func swarmSendAs(t *testing.T, s *Server, model, session string) *httptest.ResponseRecorder {
+	t.Helper()
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/v1/messages", strings.NewReader(`{"model":"`+model+`","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer oauth-token")
+	if session != "" {
+		req.Header.Set("x-claude-code-session-id", session)
+	}
 	s.ServeHTTP(rr, req)
 	return rr
 }

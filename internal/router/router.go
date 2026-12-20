@@ -58,6 +58,9 @@ type Server struct {
 	routeIDs []string
 	// lanes are the Swarm Hive Workers lanes; see swarm.go.
 	lanes []*hiveLane
+	// overflowForager is set when swarm.overflow_mode is forager_routing.
+	overflowForager *foragerGroup
+	forager         foragerState
 	// restMu guards restUntil: fallback routes skipped until then because
 	// they ran out of credit or were rate limited, keyed by route identity
 	// so a route rests everywhere it is used. See fallback_rest.go.

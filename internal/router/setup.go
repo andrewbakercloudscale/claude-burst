@@ -138,6 +138,7 @@ func New(cfg config.Config, statePath, metricsPath string, logger *log.Logger) (
 		fallbacks:       fallbacks,
 		routeIDs:        routeIDs,
 		lanes:           lanes,
+		overflowForager: buildOverflowForager(cfg, built, len(fallbacks)),
 		client:          &http.Client{Timeout: 0, Transport: inference, CheckRedirect: neverFollow},
 		probe:           probeNetwork,
 		freshClient:     &http.Client{Timeout: 5 * time.Second, Transport: fresh, CheckRedirect: neverFollow},

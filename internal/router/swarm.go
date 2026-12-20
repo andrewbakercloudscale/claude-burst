@@ -27,6 +27,7 @@ type hiveLane struct {
 	mode          string
 	whenExhausted string
 	prune         bool
+	forager       *foragerGroup // set when mode is forager_routing
 }
 
 // buildLanes resolves each lane's route names to fallbacks indices. built
@@ -48,6 +49,9 @@ func buildLanes(cfg config.Config, built []int, logger *log.Logger) []*hiveLane 
 		if len(lane.order) == 0 {
 			logger.Printf("swarm lane=%q has no usable route; its requests take the normal path", lc.Name)
 			continue
+		}
+		if lc.Mode == config.ModeForager {
+			lane.forager = newForagerGroup("lane:"+lc.Name, lane.order, nil, cfg.Swarm.ForagerRouting)
 		}
 		lanes = append(lanes, lane)
 	}
@@ -106,7 +110,17 @@ func swarmPart(in *http.Request) string {
 }
 
 func (wk routeWalk) note(s *Server) string {
+	if wk.lane == nil {
+		return wk.part + " route=" + s.routeID(wk.order[wk.pos])
+	}
 	return wk.part + " lane=" + wk.lane.name + " route=" + s.routeID(wk.order[wk.pos])
+}
+
+func (wk routeWalk) laneName() string {
+	if wk.lane == nil {
+		return ""
+	}
+	return wk.lane.name
 }
 
 // nextAwakeIn is the first position at or after from in order whose route
@@ -125,11 +139,15 @@ func (s *Server) nextAwakeIn(order []int, from int) int {
 // "primary".
 func (s *Server) forwardLane(w http.ResponseWriter, r *http.Request, body []byte, lane *hiveLane, normal func(http.ResponseWriter)) {
 	rid := requestIDFrom(r.Context())
-	wk := routeWalk{part: swarmHive, lane: lane, order: lane.order}
+	order := lane.order
+	if lane.forager != nil {
+		order = s.foragerOrder(lane.forager, r.Header.Get("x-claude-code-session-id"))
+	}
+	wk := routeWalk{part: swarmHive, lane: lane, order: order}
 	if lane.whenExhausted == config.ExhaustedPrimary {
 		wk.exhausted = normal
 	}
-	pos := s.nextAwakeIn(lane.order, 0)
+	pos := s.nextAwakeIn(order, 0)
 	if pos < 0 {
 		s.logger.Printf("req=%s swarm part=%s lane=%q every route resting -> %s", rid, swarmHive, lane.name, lane.whenExhausted)
 		if wk.exhausted != nil {
@@ -146,8 +164,8 @@ func (s *Server) forwardLane(w http.ResponseWriter, r *http.Request, body []byte
 		in = in.WithContext(context.WithValue(in.Context(), pruneOffKey{}, true))
 	}
 	traceRoute(r.Context(), "secondary", "Hive Workers lane "+lane.name+" matched the model")
-	s.logger.Printf("req=%s swarm part=%s lane=%q route=%s index=%d", rid, swarmHive, lane.name, s.routeID(lane.order[pos]), lane.order[pos]+2)
-	s.forward(w, in, body, "secondary", s.fallbacks[lane.order[pos]], nil, false, wk.note(s), nil)
+	s.logger.Printf("req=%s swarm part=%s lane=%q mode=%s route=%s index=%d", rid, swarmHive, lane.name, lane.mode, s.routeID(order[pos]), order[pos]+2)
+	s.forward(w, in, body, "secondary", s.fallbacks[order[pos]], nil, false, wk.note(s), nil)
 }
 
 // advanceWalk rests the route that just failed and tries the next awake one
@@ -162,7 +180,7 @@ func (s *Server) advanceWalk(w http.ResponseWriter, in *http.Request, body []byt
 		if wk.exhausted == nil {
 			return false
 		}
-		s.logger.Printf("req=%s swarm part=%s lane=%q route=%s reason=%q -> lane exhausted, taking the normal path", rid, wk.part, wk.lane.name, s.routeID(index), reason)
+		s.logger.Printf("req=%s swarm part=%s lane=%q route=%s reason=%q -> lane exhausted, taking the normal path", rid, wk.part, wk.laneName(), s.routeID(index), reason)
 		s.writeMetric(in, "secondary", s.fallbacks[index].Name(), model, model, status, start, tokenUsage{}, "", 0,
 			wk.note(s)+" failed; lane exhausted: "+reason, "")
 		wk.exhausted(w)
