@@ -80,6 +80,7 @@ func status() {
 	fmt.Printf("gateway: %s://%s\nprimary: %s (%s)\nsecondary: %s (%s)\n",
 		scheme, cfg.Listen, cfg.Primary.Provider, cfg.Primary.BaseURL, cfg.Secondary.Provider, cfg.Secondary.BaseURL)
 	reportIntercept(cfg)
+	reportSwarm(cfg)
 	if legacyShuntHookInstalled() {
 		fmt.Println("shunt: a token-shunting hook from an earlier install is still in settings.json (the feature was removed). Run: claude-burst shunt disable")
 	}
@@ -324,4 +325,32 @@ func stats(args []string) {
 		fatal(err)
 	}
 	fmt.Println(s.String())
+}
+
+// reportSwarm prints the swarm: block. Nothing is printed without a swarm
+// block, so status reads as before. Which routes rest is known only to the
+// running gateway: the dashboard shows that.
+func reportSwarm(cfg config.Config) {
+	if len(cfg.Swarm.HiveWorkers) == 0 && cfg.Swarm.OverflowMode == "" {
+		return
+	}
+	fmt.Println("swarm:")
+	if m := cfg.Swarm.OverflowMode; m != "" {
+		line := "  overflow mode: " + m
+		if f := cfg.Swarm.ForagerRouting; m == config.ModeForager && f != nil {
+			group := "every overflow route"
+			if len(f.Routes) > 0 {
+				group = strings.Join(f.Routes, ", ")
+			}
+			line += fmt.Sprintf(" (pick %s across %s, sticky %s)", f.Pick, group, f.Sticky())
+		}
+		fmt.Println(line)
+	}
+	for _, lane := range cfg.Swarm.HiveWorkers {
+		fmt.Printf("  hive_workers lane %q: %s -> %s (mode %s, when exhausted: %s)\n",
+			lane.Name, strings.Join(lane.MatchModels, ", "), strings.Join(lane.Routes, " then "), lane.Mode, lane.Exhausted())
+	}
+	for _, w := range cfg.SwarmWarnings() {
+		fmt.Println("  WARNING: " + w)
+	}
 }

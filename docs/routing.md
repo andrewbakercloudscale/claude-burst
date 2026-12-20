@@ -114,6 +114,66 @@ overflow window, and a healthy long-poll is not evidence that it has recovered.
 
 Claude Burst does not rotate Max accounts, suppress quota signals, fabricate headers, or attempt to extend the Max allowance. The subscription limit remains authoritative.
 
+## Claude Burst Swarm
+
+Swarm spreads work across free and cheap providers. It is off unless `config.json` has a `swarm` block, and without one routing is exactly as described above.
+
+### The hive
+
+- **The Queen** is your main Claude session. It stays on your subscription, plans the work, hands out tasks and checks what comes back. Swarm never moves it: only the overflow above does, when the subscription runs out.
+- **Hive Workers** are the helper agents the Queen sends out. Their requests go down their own chain of free or cheap providers.
+- **Forager Routing** spreads conversations across the free providers available, like foragers working different flower patches. Each conversation keeps returning to the same provider.
+
+The idea comes from the free-swarm projects, where a main Claude session plans and checks while workers on free models do the grunt work. Claude Burst Swarm does the same inside the gateway, so it works with ordinary Claude Code and there is no separate tool to run.
+
+### Hive Workers
+
+A lane matches requests by the model they ask for. Tell Claude Code to run helper agents on a model your main session does not use, such as Haiku (in Claude Code, a subagent's `model` setting; check Claude Code's documentation for the current options), then match that model in a lane:
+
+```json
+"swarm": {
+  "hive_workers": [
+    {
+      "name": "helpers",
+      "match_models": ["claude-haiku-*"],
+      "routes": ["groq-free", "openrouter-free", "secondary"],
+      "mode": "in_order",
+      "when_exhausted": "primary",
+      "prune": true
+    }
+  ]
+}
+```
+
+- `routes` names routes: `secondary`, or the `name` of a `fallback_routes` entry. The primary can never be a lane route, and neither can any route that sends your Anthropic login.
+- `mode` is yours to choose; Swarm never picks one for you, and a lane without a mode is refused with the list of modes available. `in_order` tries the routes in the order listed, as overflow does. `forager_routing` spreads the lane's sessions across its routes (see below).
+- A route that is resting is skipped. A route that answers out of credit or rate limited rests exactly as in overflow, and it rests everywhere it is used: resting is keyed by the route's name, not by its position.
+- `when_exhausted` decides what happens when every lane route has failed or is resting: `primary` (the default) sends the request down the normal path above, `error` returns the last error to Claude Code.
+- Overflow pruning applies to lane requests unless the lane sets `prune` to false.
+- A lane pattern that matches a main-session model (Opus, Fable or a `fallback_chain` model) is warned about at startup, in `claude-burst status` and when the config is saved, because it would send your main session to free providers.
+
+### Forager Routing
+
+Forager Routing spreads traffic across several free providers at once, instead of using them up one after another. It is a mode for a Hive Workers lane (`"mode": "forager_routing"`) and for overflow (`"overflow_mode": "forager_routing"`). Without `overflow_mode`, overflow walks its routes in order, as before.
+
+```json
+"swarm": {
+  "overflow_mode": "forager_routing",
+  "forager_routing": {
+    "routes": ["groq-free", "openrouter-free", "cerebras-free"],
+    "pick": "round_robin",
+    "sticky_minutes": 30
+  }
+}
+```
+
+- For overflow, the group is `forager_routing.routes`, or the secondary plus every fallback route when that is empty. Routes outside the group are still tried afterwards, in their usual order. A lane's group is its own `routes`.
+- `pick` is yours to choose, and Forager Routing is refused without one: `round_robin` takes the next awake route in turn; `most_headroom` takes the awake route whose rate-limit headers (`x-ratelimit-remaining-requests`, else `x-ratelimit-remaining-tokens`) last showed the most left. A route that never sends them counts as the average of those that do, and with none, round robin decides.
+- A session (Claude Code's session id) stays on the route it was given for `sticky_minutes` (default 30; -1 turns it off) while that route is awake, so a conversation does not switch models halfway through a task.
+- If the picked route fails, the other awake routes in the group are tried, then the routes outside it, then the request fails as today. The primary, and any route that sends your Anthropic login, can never be in the group.
+
+The order a model request is checked in: a Hive Workers lane first, then the normal path (the subscription, then `fallback_chain`, then overflow). `count_tokens` and Claude Code's control traffic never touch Swarm. Each request Swarm handles is recorded in `metrics.jsonl` with a `swarm` field naming the part (`hive_workers`, `forager_routing`).
+
 ## Overflow pruning
 
 Every overflow request resends the whole conversation to a metered provider, and most of it is old tool output. Before it is sent, tool results older than the most recent 10 are replaced with a one-line note, and any single result over 40 KB keeps only its start and end. The subscription is never pruned: Anthropic caches its context, and rewriting it on every request would break the cache. The dashboard's **Context & cache** panel has the switches, what was not sent, the cache hit rate per route, and a verdict that turns red if pruned requests fail more often than unpruned ones. The settings are `secondary_pruning` in [Configuration](configuration.md).

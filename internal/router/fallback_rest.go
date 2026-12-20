@@ -48,15 +48,25 @@ func restFor(status int, broke bool, retryAfter string) time.Duration {
 	return busyRest
 }
 
+// routeID is the identity of fallback route index: its configured or
+// default name (config.RouteIDs). A Server assembled in a test without
+// routeIDs keys by index, as resting did before.
+func (s *Server) routeID(index int) string {
+	if index >= 0 && index < len(s.routeIDs) {
+		return s.routeIDs[index]
+	}
+	return "#" + strconv.Itoa(index)
+}
+
 func (s *Server) restRoute(index int, d time.Duration, reason string) {
 	if index < 0 || index >= len(s.fallbacks) || d <= 0 {
 		return
 	}
 	s.restMu.Lock()
 	if s.restUntil == nil {
-		s.restUntil = map[int]time.Time{}
+		s.restUntil = map[string]time.Time{}
 	}
-	s.restUntil[index] = time.Now().Add(d)
+	s.restUntil[s.routeID(index)] = time.Now().Add(d)
 	s.restMu.Unlock()
 	s.logger.Printf("fallback route=%s index=%d resting %s: %s", s.fallbacks[index].Name(), index+2, d.Round(time.Second), reason)
 }
@@ -68,10 +78,32 @@ func (s *Server) nextAwake(from int) int {
 	defer s.restMu.Unlock()
 	now := time.Now()
 	for i := from; i < len(s.fallbacks); i++ {
-		if until, ok := s.restUntil[i]; ok && now.Before(until) {
+		if s.restingLocked(i, now) {
 			continue
 		}
 		return i
 	}
 	return -1
+}
+
+func (s *Server) restingLocked(index int, now time.Time) bool {
+	until, ok := s.restUntil[s.routeID(index)]
+	return ok && now.Before(until)
+}
+
+// awake reports whether fallback route index is not resting.
+func (s *Server) awake(index int) bool {
+	s.restMu.Lock()
+	defer s.restMu.Unlock()
+	return !s.restingLocked(index, time.Now())
+}
+
+// restingUntil is when fallback route index wakes, or zero if it is awake.
+func (s *Server) restingUntil(index int) time.Time {
+	s.restMu.Lock()
+	defer s.restMu.Unlock()
+	if until, ok := s.restUntil[s.routeID(index)]; ok && time.Now().Before(until) {
+		return until
+	}
+	return time.Time{}
 }
