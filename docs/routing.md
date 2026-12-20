@@ -123,6 +123,7 @@ Swarm spreads work across free and cheap providers. It is off unless `config.jso
 - **The Queen** is your main Claude session. It stays on your subscription, plans the work, hands out tasks and checks what comes back. Swarm never moves it: only the overflow above does, when the subscription runs out.
 - **Hive Workers** are the helper agents the Queen sends out. Their requests go down their own chain of free or cheap providers.
 - **Forager Routing** spreads conversations across the free providers available, like foragers working different flower patches. Each conversation keeps returning to the same provider.
+- **Scout Dispatch** sends scouts out in two or three directions at once with the same request. The first one back with a good answer wins.
 
 The idea comes from the free-swarm projects, where a main Claude session plans and checks while workers on free models do the grunt work. Claude Burst Swarm does the same inside the gateway, so it works with ordinary Claude Code and there is no separate tool to run.
 
@@ -146,7 +147,7 @@ A lane matches requests by the model they ask for. Tell Claude Code to run helpe
 ```
 
 - `routes` names routes: `secondary`, or the `name` of a `fallback_routes` entry. The primary can never be a lane route, and neither can any route that sends your Anthropic login.
-- `mode` is yours to choose; Swarm never picks one for you, and a lane without a mode is refused with the list of modes available. `in_order` tries the routes in the order listed, as overflow does. `forager_routing` spreads the lane's sessions across its routes (see below).
+- `mode` is yours to choose; Swarm never picks one for you, and a lane without a mode is refused with the list of modes available. `in_order` tries the routes in the order listed, as overflow does. `forager_routing` spreads the lane's sessions across its routes, and `scout_dispatch` races each request across them (both below).
 - A route that is resting is skipped. A route that answers out of credit or rate limited rests exactly as in overflow, and it rests everywhere it is used: resting is keyed by the route's name, not by its position.
 - `when_exhausted` decides what happens when every lane route has failed or is resting: `primary` (the default) sends the request down the normal path above, `error` returns the last error to Claude Code.
 - Overflow pruning applies to lane requests unless the lane sets `prune` to false.
@@ -172,7 +173,32 @@ Forager Routing spreads traffic across several free providers at once, instead o
 - A session (Claude Code's session id) stays on the route it was given for `sticky_minutes` (default 30; -1 turns it off) while that route is awake, so a conversation does not switch models halfway through a task.
 - If the picked route fails, the other awake routes in the group are tried, then the routes outside it, then the request fails as today. The primary, and any route that sends your Anthropic login, can never be in the group.
 
-The order a model request is checked in: a Hive Workers lane first, then the normal path (the subscription, then `fallback_chain`, then overflow). `count_tokens` and Claude Code's control traffic never touch Swarm. Each request Swarm handles is recorded in `metrics.jsonl` with a `swarm` field naming the part (`hive_workers`, `forager_routing`).
+### Scout Dispatch
+
+**Why it is off by default.** Burst never sends a request again once it was sent and got no answer, because a second copy would run, and be billed, twice. Scout Dispatch breaks that rule on purpose, for one reason only: speed. Each request goes out two or three times, so free allowances run out two or three times faster. So it is limited to free routes and small requests, and the waste is always recorded.
+
+It is a mode for a Hive Workers lane (`"mode": "scout_dispatch"`) and for overflow (`"overflow_mode": "scout_dispatch"`).
+
+```json
+"swarm": {
+  "scout_dispatch": {
+    "max_parallel": 2,
+    "max_input_tokens": 60000,
+    "allow_paid": false
+  }
+}
+```
+
+- **Free routes only.** A route can be used by Scout Dispatch only if its route definition has `"free": true`; a paid route is refused unless `allow_paid` is true. For overflow, every overflow route must qualify. The primary, and any route that sends your Anthropic login, can never be used.
+- The request goes to up to `max_parallel` awake routes (default 2, at most 3), in the group's order.
+- **The winner** is the first route to produce real content: for a streamed reply, its first content block (not its headers, which can arrive quickly and still be followed by an error); for a reply that is not streamed, the first complete successful reply. The other scouts are cancelled at once, so their connections close and the providers stop generating.
+- A scout that answers out of credit or rate limited is rested as usual.
+- Requests larger than `max_input_tokens` (default 60,000, estimated at four bytes a token) are not scouted: they walk the group in order. Big contexts multiply the waste and break free-tier limits.
+- If every scout fails, the group's remaining routes are tried in order, then `when_exhausted` (lanes) or today's behaviour (overflow).
+- If Claude Code cancels, every scout is cancelled with it.
+- Each losing scout writes a `metrics.jsonl` row noted `scout waste`, with at least the request's input counted as its tokens.
+
+The order a model request is checked in: a Hive Workers lane first, then the normal path (the subscription, then `fallback_chain`, then overflow). `count_tokens` and Claude Code's control traffic never touch Swarm. Each request Swarm handles is recorded in `metrics.jsonl` with a `swarm` field naming the part (`hive_workers`, `forager_routing`, `scout_dispatch`).
 
 ## Overflow pruning
 

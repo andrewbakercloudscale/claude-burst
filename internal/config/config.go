@@ -378,6 +378,9 @@ type RouteConfig struct {
 	// is the name the route already had (the provider label, for example
 	// "groq" for keychain service claude-burst-groq). See RouteID.
 	Name string `json:"name,omitempty"`
+	// Free marks a route as a free tier: only free routes can be used by
+	// Scout Dispatch, unless swarm.scout_dispatch.allow_paid is true.
+	Free bool `json:"free,omitempty"`
 }
 
 type MeteredFailoverConfig struct {

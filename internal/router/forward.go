@@ -137,6 +137,14 @@ func (s *Server) forwardFallback(w http.ResponseWriter, in *http.Request, body [
 		s.forwardOverflowForager(w, in, body, note)
 		return
 	}
+	if scoutMode(s.cfg.Swarm.OverflowMode) {
+		order := make([]int, len(s.fallbacks))
+		for i := range order {
+			order[i] = i
+		}
+		s.scoutDispatch(w, in, body, order, nil, nil, note)
+		return
+	}
 	first := s.nextAwake(0)
 	if first < 0 {
 		// Every route is resting: try the first anyway rather than fail

@@ -22,6 +22,43 @@ type SwarmConfig struct {
 	// ForagerRouting tunes Forager Routing, for overflow and for lanes
 	// whose mode is forager_routing.
 	ForagerRouting *ForagerConfig `json:"forager_routing,omitempty"`
+	// ScoutDispatch tunes Scout Dispatch, for overflow and for lanes whose
+	// mode is scout_dispatch.
+	ScoutDispatch *ScoutConfig `json:"scout_dispatch,omitempty"`
+}
+
+// ScoutConfig tunes Scout Dispatch: one request sent to two or three free
+// routes at once, the first real answer kept and the others cancelled.
+type ScoutConfig struct {
+	MaxParallel    int  `json:"max_parallel,omitempty"`     // default 2, at most 3
+	MaxInputTokens int  `json:"max_input_tokens,omitempty"` // default 60000; larger requests go in order
+	AllowPaid      bool `json:"allow_paid,omitempty"`
+}
+
+// Scout Dispatch limits.
+const (
+	ScoutParallelCap      = 3
+	defaultScoutParallel  = 2
+	defaultScoutMaxTokens = 60000
+)
+
+// Parallel is max_parallel with the default and the cap applied.
+func (c *ScoutConfig) Parallel() int {
+	if c == nil || c.MaxParallel <= 0 {
+		return defaultScoutParallel
+	}
+	if c.MaxParallel > ScoutParallelCap {
+		return ScoutParallelCap
+	}
+	return c.MaxParallel
+}
+
+// InputTokenLimit is max_input_tokens with the default applied.
+func (c *ScoutConfig) InputTokenLimit() int {
+	if c == nil || c.MaxInputTokens <= 0 {
+		return defaultScoutMaxTokens
+	}
+	return c.MaxInputTokens
 }
 
 // ForagerConfig tunes Forager Routing.
@@ -82,6 +119,7 @@ type HiveLaneConfig struct {
 const (
 	ModeInOrder         = "in_order"
 	ModeForager         = "forager_routing"
+	ModeScout           = "scout_dispatch"
 	ExhaustedPrimary    = "primary"
 	ExhaustedError      = "error"
 	SecondaryRouteAlias = "secondary"
@@ -91,10 +129,10 @@ const (
 func (l HiveLaneConfig) PruneOn() bool { return l.Prune == nil || *l.Prune }
 
 // LaneModes are the modes a lane can use, in the order the docs list them.
-var LaneModes = []string{ModeInOrder, ModeForager}
+var LaneModes = []string{ModeInOrder, ModeForager, ModeScout}
 
 // OverflowModes are the modes overflow_mode can name.
-var OverflowModes = []string{ModeInOrder, ModeForager}
+var OverflowModes = []string{ModeInOrder, ModeForager, ModeScout}
 
 // Exhausted is when_exhausted with the default filled in.
 func (l HiveLaneConfig) Exhausted() string {
@@ -225,6 +263,43 @@ func (c Config) ValidateSwarm() error {
 		f := c.Swarm.ForagerRouting
 		if f == nil || f.Pick == "" {
 			return fmt.Errorf("swarm.forager_routing: choose a pick (available: %s)", strings.Join(ForagerPicks, ", "))
+		}
+	}
+	if m := c.Swarm.OverflowMode; m == ModeForager || m == ModeScout {
+		// The whole overflow group: no route in it may carry the login.
+		group := c.RouteIDs()
+		if f := c.Swarm.ForagerRouting; m == ModeForager && f != nil && len(f.Routes) > 0 {
+			group = f.Routes
+		}
+		if err := c.checkSwarmRoutes("swarm.overflow_mode "+m, group); err != nil {
+			return err
+		}
+	}
+	if sc := c.Swarm.ScoutDispatch; sc != nil && sc.MaxParallel > ScoutParallelCap {
+		return fmt.Errorf("swarm.scout_dispatch: max_parallel is at most %d", ScoutParallelCap)
+	}
+	allowPaid := c.Swarm.ScoutDispatch != nil && c.Swarm.ScoutDispatch.AllowPaid
+	if !allowPaid {
+		routes, ids := c.ActiveRoutes(), c.RouteIDs()
+		paid := func(where string, names []string) error {
+			for _, name := range names {
+				if i := c.RouteIndex(name); i >= 0 && !routes[i].Free {
+					return fmt.Errorf("%s: scout_dispatch sends each request two or three times, so it uses only routes marked \"free\": true; route %q is not (set swarm.scout_dispatch.allow_paid to allow paid routes)", where, name)
+				}
+			}
+			return nil
+		}
+		for _, l := range c.Swarm.HiveWorkers {
+			if l.Mode == ModeScout {
+				if err := paid("swarm.hive_workers "+l.Name, l.Routes); err != nil {
+					return err
+				}
+			}
+		}
+		if c.Swarm.OverflowMode == ModeScout {
+			if err := paid("swarm.overflow_mode", ids); err != nil {
+				return err
+			}
 		}
 	}
 	if f := c.Swarm.ForagerRouting; f != nil {

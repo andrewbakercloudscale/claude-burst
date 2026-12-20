@@ -296,6 +296,13 @@ func (s *Server) LongWriteExtraUSD(model string, tokens int64) float64 {
 }
 
 func (s *Server) writeMetric(in *http.Request, slot, route, model, requestedModel string, status int, start time.Time, tok tokenUsage, claim string, reset int64, note, destination string) {
+	if waste, ok := scoutWaste(in.Context()); ok {
+		// A scout that lost to another: everything it used is waste.
+		if tok.input < waste {
+			tok.input = waste
+		}
+		note = "scout waste (another scout answered first); " + note
+	}
 	// As the text log: a Go network error quotes the whole URL, and the
 	// query of one (the name a DNS lookup asked for, a device id) is not
 	// metadata.

@@ -344,6 +344,10 @@ func reportSwarm(cfg config.Config) {
 			}
 			line += fmt.Sprintf(" (pick %s across %s, sticky %s)", f.Pick, group, f.Sticky())
 		}
+		if m == config.ModeScout {
+			sc := cfg.Swarm.ScoutDispatch
+			line += fmt.Sprintf(" (%d scouts, requests up to %d tokens)", sc.Parallel(), sc.InputTokenLimit())
+		}
 		fmt.Println(line)
 	}
 	for _, lane := range cfg.Swarm.HiveWorkers {
