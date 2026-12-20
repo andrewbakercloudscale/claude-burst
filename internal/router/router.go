@@ -53,10 +53,16 @@ type Server struct {
 	primaryDetector FailoverDetector
 	secondary       Provider   // nil if no secondary is configured
 	fallbacks       []Provider // ordered overflow chain; secondary is fallbacks[0]
+	// routeIDs names each fallback by its route identity (config.RouteIDs),
+	// aligned with fallbacks.
+	routeIDs []string
+	// lanes are the Swarm Hive Workers lanes; see swarm.go.
+	lanes []*hiveLane
 	// restMu guards restUntil: fallback routes skipped until then because
-	// they ran out of credit or were rate limited. See fallback_rest.go.
+	// they ran out of credit or were rate limited, keyed by route identity
+	// so a route rests everywhere it is used. See fallback_rest.go.
 	restMu    sync.Mutex
-	restUntil map[int]time.Time
+	restUntil map[string]time.Time
 	// startupProblems are settings New could not use and started without:
 	// see StartupProblems.
 	startupProblems []StartupProblem
@@ -415,6 +421,22 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.captureForInspect(r, body)
 	reqModel := requestModel(body)
 	ladder := s.ladderFor(reqModel, now)
+
+	// Swarm Hive Workers: a helper-agent request whose model a lane matches
+	// goes down the lane's own routes first. Without a swarm block there
+	// are no lanes and nothing here changes.
+	if lane := s.laneFor(reqModel); lane != nil {
+		s.forwardLane(w, r, body, lane, func(w http.ResponseWriter) {
+			s.routeNormal(w, r, body, rid, reqModel, ladder, now)
+		})
+		return
+	}
+	s.routeNormal(w, r, body, rid, reqModel, ladder, now)
+}
+
+// routeNormal is the path every model request took before Swarm: the
+// subscription, then fallback_chain, then overflow.
+func (s *Server) routeNormal(w http.ResponseWriter, r *http.Request, body []byte, rid, reqModel string, ladder []string, now time.Time) {
 
 	// A model inside its own rejection window is not asked again until the
 	// window ends -- but that is a statement about THAT model, so the chain

@@ -19,7 +19,7 @@ type packedEvent struct {
 	prunedUSD float64
 	usd       float64
 
-	sessionID, agentID, slot, route, model, requestedModel, destination, limitClaim, note uint32
+	sessionID, agentID, slot, route, swarm, model, requestedModel, destination, limitClaim, note uint32
 
 	httpStatus, durationMS                                               int32
 	inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens         int32
@@ -81,7 +81,7 @@ func pack(e *Event, t *strTable) (packedEvent, bool) {
 		time: e.Time, requestID: e.RequestID, resetAt: e.ResetAt, prunedUSD: e.PrunedUSD, usd: e.APIEquivalentUSD,
 
 		sessionID: t.intern(e.SessionID), agentID: t.intern(e.AgentID), slot: t.intern(e.Slot),
-		route: t.intern(e.Route), model: t.intern(e.Model), requestedModel: t.intern(e.RequestedModel),
+		route: t.intern(e.Route), swarm: t.intern(e.Swarm), model: t.intern(e.Model), requestedModel: t.intern(e.RequestedModel),
 		destination: t.intern(e.Destination), client: uint16(client), limitClaim: t.intern(e.LimitClaim), note: t.intern(e.Note),
 
 		httpStatus: int32(e.HTTPStatus), durationMS: int32(e.DurationMS),
@@ -102,7 +102,7 @@ func (p *packedEvent) unpack(strs []string) Event {
 		Time: p.time, RequestID: p.requestID, ResetAt: p.resetAt, PrunedUSD: p.prunedUSD, APIEquivalentUSD: p.usd,
 
 		SessionID: strs[p.sessionID], AgentID: strs[p.agentID], Slot: strs[p.slot],
-		Route: strs[p.route], Model: strs[p.model], RequestedModel: strs[p.requestedModel],
+		Route: strs[p.route], Swarm: strs[p.swarm], Model: strs[p.model], RequestedModel: strs[p.requestedModel],
 		Destination: strs[p.destination], Client: strs[p.client], LimitClaim: strs[p.limitClaim], Note: strs[p.note],
 
 		HTTPStatus: int(p.httpStatus), DurationMS: int64(p.durationMS),

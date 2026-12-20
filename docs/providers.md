@@ -186,3 +186,7 @@ The gateway reads `AWS_BEARER_TOKEN_BEDROCK` and stores it in macOS Keychain. It
 ### The Bedrock key is briefly visible in local process listings
 
 `claude-burst keychain-set` passes the key to `/usr/bin/security` as a command-line argument, so it's visible in `ps` output to other local processes for the duration of that one call. Reading it from stdin instead would close this, but `security`'s interactive password prompt doesn't reliably accept piped stdin in non-terminal contexts, so this hasn't been changed yet.
+
+## Free tiers and your data
+
+Free tiers often keep, or train on, what they are sent. Before sending helper agents or overflow there (see [Claude Burst Swarm](routing.md#claude-burst-swarm)), check the provider's terms, and consider [Automask](automask.md), which masks personal data before a request leaves your Mac.

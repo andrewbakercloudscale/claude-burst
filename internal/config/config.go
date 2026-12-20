@@ -374,6 +374,10 @@ type RouteConfig struct {
 	ModelMap         map[string]string `json:"model_map,omitempty"` // bedrock: required per-Claude-model mapping; openai-compatible: optional "consistent failover" mapping
 	Model            string            `json:"model,omitempty"`     // openai-compatible: fixed/fallback target model
 	Disabled         bool              `json:"disabled,omitempty"`  // fallback_routes only: keep a provider profile configured but out of live routing
+	// Name is how Swarm settings refer to this route. Optional: the default
+	// is the name the route already had (the provider label, for example
+	// "groq" for keychain service claude-burst-groq). See RouteID.
+	Name string `json:"name,omitempty"`
 }
 
 type MeteredFailoverConfig struct {
@@ -530,7 +534,10 @@ type Config struct {
 	// Secondary. Secondary remains the first fallback for backwards
 	// compatibility; this list makes later (third, fourth, nth) routes
 	// configurable without a fixed number of slots.
-	FallbackRoutes  []RouteConfig         `json:"fallback_routes,omitempty"`
+	FallbackRoutes []RouteConfig `json:"fallback_routes,omitempty"`
+	// Swarm spreads work across free and cheap providers. Off unless
+	// configured; see SwarmConfig and docs/routing.md.
+	Swarm           SwarmConfig           `json:"swarm,omitempty"`
 	MeteredFailover MeteredFailoverConfig `json:"metered_failover,omitempty"`
 	Intercept       InterceptConfig       `json:"intercept,omitempty"`
 
@@ -1198,6 +1205,9 @@ func loadFile(p string) (Config, error) {
 	if err := ValidateKeepAwakePower(cfg.KeepAwakeLidClosedPower); err != nil {
 		return cfg, fmt.Errorf("parse %s: %w", p, err)
 	}
+	if err := cfg.ValidateSwarm(); err != nil {
+		return cfg, fmt.Errorf("parse %s: %w", p, err)
+	}
 	if cfg.KeepAwakeIdleMinutes < 0 || cfg.KeepAwakeIdleMinutes > MaxKeepAwakeIdleMinutes {
 		return cfg, fmt.Errorf("parse %s: keep_awake_idle_minutes must be 0 to %d, got %d", p, MaxKeepAwakeIdleMinutes, cfg.KeepAwakeIdleMinutes)
 	}
@@ -1208,6 +1218,12 @@ func loadFile(p string) (Config, error) {
 }
 
 func Save(cfg Config) error {
+	if err := cfg.ValidateSwarm(); err != nil {
+		return err
+	}
+	for _, w := range cfg.SwarmWarnings() {
+		fmt.Fprintln(os.Stderr, "WARNING: "+w)
+	}
 	if err := EnsureDir(); err != nil {
 		return err
 	}
