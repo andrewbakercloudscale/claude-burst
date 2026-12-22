@@ -97,13 +97,3 @@ func (s *Server) awake(index int) bool {
 	defer s.restMu.Unlock()
 	return !s.restingLocked(index, time.Now())
 }
-
-// restingUntil is when fallback route index wakes, or zero if it is awake.
-func (s *Server) restingUntil(index int) time.Time {
-	s.restMu.Lock()
-	defer s.restMu.Unlock()
-	if until, ok := s.restUntil[s.routeID(index)]; ok && time.Now().Before(until) {
-		return until
-	}
-	return time.Time{}
-}
