@@ -31,7 +31,10 @@ type Event struct {
 	AgentID   string    `json:"agent_id,omitempty"`
 	Slot      string    `json:"slot,omitempty"` // "primary" | "secondary"; empty on events written before this field existed
 	Route     string    `json:"route"`
-	Model     string    `json:"model,omitempty"`
+	// Swarm is the Claude Burst Swarm part that handled the request
+	// ("hive_workers", ...), empty when Swarm did not.
+	Swarm string `json:"swarm,omitempty"`
+	Model string `json:"model,omitempty"`
 	// RequestedModel is what Claude Code asked for; Model is what served the
 	// request. They differ only when a remapping provider (Bedrock modelMap,
 	// openai-compatible fixed/mapped failover) was involved.

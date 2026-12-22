@@ -45,24 +45,13 @@ func New(cfg config.Config, statePath, metricsPath string, logger *log.Logger) (
 	}
 
 	var fallbacks []Provider
-	routes := make([]config.RouteConfig, 0, 1+len(cfg.FallbackRoutes))
-	if cfg.Secondary.Provider != "" && cfg.Secondary.Provider != config.ProviderNone {
-		routes = append(routes, cfg.Secondary)
-	}
-	for _, rc := range cfg.FallbackRoutes {
-		// A disabled route is a saved provider profile, not an active rung.
-		// This lets account-specific providers (for example Cloudflare Workers
-		// AI, whose URL contains the user's account ID) be listed without
-		// sending traffic until their settings are complete.
-		if rc.Disabled {
-			continue
-		}
-		if rc.Provider != "" && rc.Provider != config.ProviderNone {
-			routes = append(routes, rc)
-		}
-	}
+	var routeIDs []string
+	routes := cfg.ActiveRoutes()
+	allIDs := cfg.RouteIDs()
+	built := make([]int, len(routes)) // config route index -> fallbacks index, -1 if not built
 	for i, rc := range routes {
 		p, buildErr := buildProvider(rc, cfg.KeychainService, cfg.ModelMap, logger)
+		built[i] = -1
 		if buildErr != nil {
 			problem(fmt.Sprintf("Fallback route %d is not in use", i+2), fmt.Sprintf(
 				"fallback route %d: %v. Later configured routes remain available; correct this route and restart the gateway.", i+2, buildErr))
@@ -72,8 +61,14 @@ func New(cfg config.Config, statePath, metricsPath string, logger *log.Logger) (
 		if op, ok := p.(*OpenAICompatibleProvider); ok {
 			op.setPruning(cfg.SecondaryPruning)
 		}
+		built[i] = len(fallbacks)
 		fallbacks = append(fallbacks, p)
+		routeIDs = append(routeIDs, allIDs[i])
 	}
+	for _, warn := range cfg.SwarmWarnings() {
+		problem("A Swarm lane matches the main session", warn)
+	}
+	lanes := buildLanes(cfg, built, logger)
 	var secondary Provider
 	if len(fallbacks) > 0 {
 		secondary = fallbacks[0]
@@ -141,6 +136,9 @@ func New(cfg config.Config, statePath, metricsPath string, logger *log.Logger) (
 		primaryDetector: primaryDetector,
 		secondary:       secondary,
 		fallbacks:       fallbacks,
+		routeIDs:        routeIDs,
+		lanes:           lanes,
+		overflowForager: buildOverflowForager(cfg, built, len(fallbacks)),
 		client:          &http.Client{Timeout: 0, Transport: inference, CheckRedirect: neverFollow},
 		probe:           probeNetwork,
 		freshClient:     &http.Client{Timeout: 5 * time.Second, Transport: fresh, CheckRedirect: neverFollow},

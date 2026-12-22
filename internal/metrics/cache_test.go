@@ -189,8 +189,9 @@ func TestPackingKeepsEveryField(t *testing.T) {
 	if got := p.unpack(tab.strs); !reflect.DeepEqual(got, e) {
 		t.Errorf("packing changed the event:\n got %+v\nwant %+v", got, e)
 	}
-	if size := unsafe.Sizeof(p); size > 160 {
-		t.Errorf("a packed event is %d bytes, want 160 at most", size)
+	// 168 since the swarm field (Claude Burst Swarm), one more interned string.
+	if size := unsafe.Sizeof(p); size > 168 {
+		t.Errorf("a packed event is %d bytes, want 168 at most", size)
 	}
 }
 

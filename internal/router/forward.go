@@ -133,6 +133,18 @@ func (s *Server) forwardFallback(w http.ResponseWriter, in *http.Request, body [
 		http.Error(w, "no fallback provider is configured", http.StatusServiceUnavailable)
 		return
 	}
+	if s.overflowForager != nil {
+		s.forwardOverflowForager(w, in, body, note)
+		return
+	}
+	if scoutMode(s.cfg.Swarm.OverflowMode) {
+		order := make([]int, len(s.fallbacks))
+		for i := range order {
+			order[i] = i
+		}
+		s.scoutDispatch(w, in, body, order, nil, nil, note)
+		return
+	}
 	first := s.nextAwake(0)
 	if first < 0 {
 		// Every route is resting: try the first anyway rather than fail
@@ -150,6 +162,9 @@ func (s *Server) advanceFallback(w http.ResponseWriter, in *http.Request, body [
 }
 
 func (s *Server) advanceFallbackFor(w http.ResponseWriter, in *http.Request, body []byte, model string, start time.Time, status int, reason string, rest time.Duration) bool {
+	if wk, ok := walkFrom(in); ok {
+		return s.advanceWalk(w, in, body, model, start, status, reason, rest, wk)
+	}
 	index, ok := fallbackRouteIndex(in)
 	if !ok || len(s.fallbacks) < 2 {
 		return false
@@ -246,6 +261,11 @@ func (s *Server) forward(w http.ResponseWriter, in *http.Request, body []byte, s
 			// 60s" on its own (req=33a2ad7292388370, 2026-10-02 12:04, a
 			// broken pipe on a phone hotspot): any transport threshold of 2
 			// was met by a single request.
+		}
+	}
+	if resp != nil && slot == "secondary" {
+		if idx, ok := currentRoute(in); ok {
+			s.noteHeadroom(idx, resp.Header)
 		}
 	}
 	if resp != nil {

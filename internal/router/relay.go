@@ -296,6 +296,13 @@ func (s *Server) LongWriteExtraUSD(model string, tokens int64) float64 {
 }
 
 func (s *Server) writeMetric(in *http.Request, slot, route, model, requestedModel string, status int, start time.Time, tok tokenUsage, claim string, reset int64, note, destination string) {
+	if waste, ok := scoutWaste(in.Context()); ok {
+		// A scout that lost to another: everything it used is waste.
+		if tok.input < waste {
+			tok.input = waste
+		}
+		note = "scout waste (another scout answered first); " + note
+	}
 	// As the text log: a Go network error quotes the whole URL, and the
 	// query of one (the name a DNS lookup asked for, a device id) is not
 	// metadata.
@@ -327,7 +334,7 @@ func (s *Server) writeMetric(in *http.Request, slot, route, model, requestedMode
 		Status: status, DurationMS: time.Since(start).Milliseconds(), Note: note, Destination: destination})
 	err := s.metrics.Write(metrics.Event{
 		Time: time.Now(), RequestID: rid, SessionID: in.Header.Get("x-claude-code-session-id"), AgentID: in.Header.Get("x-claude-code-agent-id"),
-		Slot: slot, Route: route, Model: model, RequestedModel: requestedModel, HTTPStatus: status, DurationMS: time.Since(start).Milliseconds(),
+		Slot: slot, Route: route, Swarm: swarmPart(in), Model: model, RequestedModel: requestedModel, HTTPStatus: status, DurationMS: time.Since(start).Milliseconds(),
 		InputTokens: tok.input, OutputTokens: tok.output, CacheReadTokens: tok.cacheRead, CacheWriteTokens: tok.cacheWrite, CacheWrite1hTokens: tok.cacheWrite1h,
 		PrunedBytes: tok.prunedBytes, PrunedToolResults: tok.prunedResults, TruncatedToolResults: tok.truncatedResults,
 		RepeatedCalls: tok.repeatedCalls, RerunsAfterStub: tok.rerunsAfterStub,
