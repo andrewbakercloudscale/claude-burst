@@ -67,7 +67,10 @@ func runPageJS(t *testing.T, funcs []string, body string, into any) {
 	b.WriteString("const out = v => process.stdout.write(JSON.stringify(v));\n")
 	b.WriteString(body)
 	cmd := exec.Command(node, "-e", b.String())
-	cmd.Env = append(cmd.Environ(), "TZ=UTC")
+	// The locale as well as the zone: Node takes it from the environment.
+	// On 2026-12-13 a terminal with LANG=C.UTF-8 gave en-US, a 12-hour
+	// clock, and two tests expecting "at 13:40" read "at 01:40 PM".
+	cmd.Env = append(cmd.Environ(), "TZ=UTC", "LC_ALL=en_GB.UTF-8")
 	got, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {

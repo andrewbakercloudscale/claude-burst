@@ -238,9 +238,9 @@ func TestAlertHandoverFromTheLog(t *testing.T) {
 func TestAlertUpgradeOncePerVersion(t *testing.T) {
 	alerts := captureAlerts(t)
 	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.5.0"})
-	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.6.0", Error: "offline"})
-	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.6.0"})
-	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.6.0"})
+	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.6.0", Behind: 3, Error: "offline"})
+	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.6.0", Behind: 3})
+	alertUpgrade(upgradeStatus{RunningVersion: "0.5.0", LatestVersion: "0.6.0", Behind: 3})
 	alertUpgrade(upgradeStatus{RunningVersion: "0.6.1", LatestVersion: "0.6.0"})
 	if got := alerts(); len(got) != 1 || got[0] != "info: Claude Burst 0.6.0 available" {
 		t.Fatalf("alerts = %q", got)
@@ -252,6 +252,18 @@ func TestAlertUpgradeOncePerVersion(t *testing.T) {
 		if got := versionNewer(c.a, c.b); got != c.want {
 			t.Errorf("versionNewer(%q, %q) = %v", c.a, c.b, got)
 		}
+	}
+}
+
+// v0.20.76 was tagged with main.go still saying 0.20.75, so every Mac that
+// installed it was told 0.20.76 was available while the dashboard said it
+// was already running the latest version, and Upgrade had nothing to do.
+// The running commit is what says whether there is anything to install.
+func TestAlertUpgradeNotWhenRunningTheNewestCommit(t *testing.T) {
+	alerts := captureAlerts(t)
+	alertUpgrade(upgradeStatus{RunningVersion: "0.20.75", LatestVersion: "0.20.76", UpToDate: true})
+	if got := alerts(); len(got) != 0 {
+		t.Fatalf("alerts = %q, want none: the running build is the newest release", got)
 	}
 }
 
