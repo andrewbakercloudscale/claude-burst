@@ -65,6 +65,9 @@ type compactor struct {
 	// newFirstLogged is when a session and model's latest "new first
 	// message" line was logged, to keep it to one a minute.
 	newFirstLogged map[string]time.Time
+	// firstSwept is when firstRaw was last let go from the conversations
+	// that have gone quiet (dropFirstRaw).
+	firstSwept time.Time
 	// threads is which conversation each response belongs to, by its
 	// message id, for the request that continues it (threadOf); threadIDs
 	// is the order they came in, to forget the oldest.
@@ -508,4 +511,24 @@ func compactionStatePath(statePath string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(statePath), "compaction-state.json")
+}
+
+// firstRawKeep is how long a quiet conversation keeps its first message.
+// firstRaw only says, in a log line, what changed in it; 2,124 states held
+// 68 MB of first messages for their 48 hours on 22 Dec 2026, on a Mac
+// swapping hard.
+const firstRawKeep = 10 * time.Minute
+
+// dropFirstRaw lets go of the first message of every conversation not seen
+// for firstRawKeep, at most once a minute.
+func (c *compactor) dropFirstRaw(now time.Time) {
+	if now.Sub(c.firstSwept) < time.Minute {
+		return
+	}
+	c.firstSwept = now
+	for _, st := range c.sessions {
+		if st.firstRaw != nil && now.Sub(st.seen) > firstRawKeep {
+			st.firstRaw = nil
+		}
+	}
 }

@@ -608,6 +608,7 @@ func (s *Server) applyCompaction(in *http.Request, body []byte) ([]byte, *http.R
 		}
 	}
 	st.msgCount = len(msgs)
+	s.compaction.dropFirstRaw(now)
 	if st.firstRaw == nil || !bytes.Equal(st.firstRaw, msgs[0]) {
 		st.firstRaw = append(json.RawMessage(nil), msgs[0]...)
 	}
